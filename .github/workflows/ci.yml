@@ -1,0 +1,47 @@
+name: Test Relay
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - 'README.md'
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Test the React dashboards
+        working-directory: frontend
+        run: |
+          npm ci
+          npm test
+      - name: Build and start a clean simulation
+        run: |
+          cp .env.example .env
+          docker compose up --build --detach --wait --wait-timeout 150 app
+          curl --fail --silent --show-error http://127.0.0.1:8000/api/health
+          curl --fail --silent --show-error http://127.0.0.1:8000/ | grep 'Relay'
+          curl --fail --silent --show-error http://127.0.0.1:8000/rescue.jpg | cmp frontend/public/rescue.jpg -
+      - name: Test the API with isolated PostgreSQL
+        run: docker compose --profile test run --build --rm test
+      - name: Show service logs on failure
+        if: failure() && hashFiles('.env') != ''
+        run: docker compose --profile test logs --no-color --tail 100
+      - name: Stop the ephemeral CI services
+        if: always() && hashFiles('.env') != ''
+        run: docker compose --profile test down
